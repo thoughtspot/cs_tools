@@ -417,6 +417,8 @@ def bi_server(
         + ("" if to_date is None else f" [timestamp] <= '{to_date.strftime(SEARCH_DATA_DATE_FMT)}'")
         + ("" if not ts.session_context.thoughtspot.is_orgs_enabled else " [org id]")
         + ("" if org_override is None else f" [org id] = {org_override}")
+        # PAGES ONLY LINE UP WHEN THE ROWS ARE IN A STABLE ORDER, SEE workflows.search
+        + " sort by [incident id]"
     )
 
     TOOL_TASKS = [
@@ -1082,6 +1084,8 @@ def ts_ai_stats(
         + ("" if to_date is None else f" [TS Query Start Time] <= '{to_date.strftime(SEARCH_DATA_DATE_FMT)}'")
         + ("" if not ts.session_context.thoughtspot.is_orgs_enabled else " [org id]")
         + ("" if org_override is None else f" [org id] = {org_override}")
+        # PAGES ONLY LINE UP WHEN THE ROWS ARE IN A STABLE ORDER, SEE workflows.search
+        + " sort by [ThoughtSpot Query ID]"
     )
 
     TOOL_TASKS = [
