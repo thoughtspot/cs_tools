@@ -148,6 +148,7 @@ class Snowflake(DatabaseSyncer):
                 FIELD_DELIMITER = '|'
                 FIELD_OPTIONALLY_ENCLOSED_BY = '"'
                 EMPTY_FIELD_AS_NULL = TRUE
+                NULL_IF = ()
             )
         """
         )
@@ -158,7 +159,11 @@ class Snowflake(DatabaseSyncer):
         # ==============================================================================================================
         # SAVE & UPLOAD CSV
         # ==============================================================================================================
-        with sync_utils.temp_csv_for_upload(tmp=self.temp_dir, filename=tablename, data=data) as fd:
+        # ONLY A NULL IS WRITTEN AS AN UNQUOTED EMPTY FIELD, WHICH THE STAGE READS AS NULL. AN EMPTY STRING IS
+        # WRITTEN AS "" AND STAYS AN EMPTY STRING (IT USED TO LOAD AS NULL, WHICH FAILS A NOT NULL KEY COLUMN).
+        with sync_utils.temp_csv_for_upload(
+            tmp=self.temp_dir, filename=tablename, data=data, quote_all_but_null=True
+        ) as fd:
             fp = pathlib.Path(fd.name)
 
             # fmt: off

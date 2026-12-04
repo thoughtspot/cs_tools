@@ -126,3 +126,14 @@ def test_merge_into_updates_the_columns_outside_the_key() -> None:
     (sql,) = session.statements
     assert "WHEN     MATCHED THEN UPDATE SET TARGET.b = SOURCE.b" in sql
 
+
+def test_staged_csv_keeps_empty_strings_apart_from_null(tmp_path: pathlib.Path) -> None:
+    # THE STAGE READS AN UNQUOTED EMPTY FIELD AS NULL, AND "" AS AN EMPTY STRING.
+    from cs_tools.sync import utils as sync_utils
+
+    data = [{"k": "1", "v": ""}, {"k": "2", "v": None}, {"k": "3", "v": 'say "hi"'}, {"k": 4, "v": True}]
+
+    with sync_utils.temp_csv_for_upload(tmp=tmp_path, filename="t", data=data, quote_all_but_null=True) as fd:
+        text = pathlib.Path(fd.name).read_bytes().decode("utf-8")
+
+    assert text.split("\r\n") == ['"1"|""', '"2"|', '"3"|"say ""hi"""', '"4"|"True"', ""]
