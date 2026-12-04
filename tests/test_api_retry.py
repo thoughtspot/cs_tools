@@ -144,6 +144,77 @@ class TestServerPressurePredicate:
         assert _retry.if_server_is_under_pressure(response) is False
 
 
+GATEWAY_FAILURE_BODY = (
+    b'{"error":{"message":{"debug":"request to https://localhost/callosum/v1/v2/metadata/search failed, reason: "}}}'
+)
+
+
+class TestGatewayFailurePredicate:
+    """
+    The REST API front end answers 400, not 502, when it cannot reach callosum. Such a 400 is retried like a 502.
+
+    Every other 400 is a caller error and is not.
+    """
+
+    @staticmethod
+    def make_400(body: bytes, endpoint: str = "api/rest/2.0/metadata/search") -> httpx.Response:
+        return httpx.Response(status_code=400, content=body, request=make_request(endpoint))
+
+    @pytest.mark.parametrize("endpoint", RETRY_SAFE_ENDPOINTS)
+    def test_a_gateway_failure_is_retried_on_retry_safe_endpoints(self, endpoint):
+        response = self.make_400(GATEWAY_FAILURE_BODY, endpoint)
+        assert _retry.if_server_is_under_pressure(response) is True
+
+    @pytest.mark.parametrize("endpoint", RETRY_UNSAFE_ENDPOINTS)
+    def test_a_gateway_failure_is_never_retried_on_retry_unsafe_endpoints(self, endpoint):
+        # LIKE A 502, THE SERVER MAY HAVE STARTED ON THE REQUEST.
+        response = self.make_400(GATEWAY_FAILURE_BODY, endpoint)
+        assert _retry.if_server_is_under_pressure(response) is False
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b'{"error":{"message":"Invalid identifier: not-a-guid"}}',
+            b"",
+        ],
+    )
+    def test_an_ordinary_400_is_not_retried(self, body):
+        assert _retry.if_server_is_under_pressure(self.make_400(body)) is False
+
+    def test_an_unread_400_is_not_retried(self):
+        stream = httpx.ByteStream(GATEWAY_FAILURE_BODY)
+        response = httpx.Response(status_code=400, stream=stream, request=make_request("api/rest/2.0/metadata/search"))
+        assert _retry.if_server_is_under_pressure(response) is False
+
+    def test_the_client_retries_a_gateway_failure_until_it_succeeds(self):
+        import asyncio
+
+        answers = iter([400, 200])
+        sent: list[httpx.Request] = []
+
+        def server(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            status = next(answers)
+            # STREAMED, AS THE REAL TRANSPORT ANSWERS: THE BODY IS NOT READ UNTIL SOMETHING READS IT.
+            body = GATEWAY_FAILURE_BODY if status == 400 else b"[]"
+            return httpx.Response(status, stream=httpx.ByteStream(body))
+
+        client = RESTAPIClient(base_url=ANY_CLUSTER, wrapped_transport=httpx.MockTransport(server))
+
+        async def do_not_sleep(seconds: float) -> None:  # noqa: ARG001
+            return None
+
+        client._transport.retrier.sleep = do_not_sleep  # type: ignore[union-attr]
+
+        async def scenario() -> httpx.Response:
+            return await client.metadata_search(guid="", metadata=[{"type": "LOGICAL_COLUMN", "identifier": "c"}])
+
+        response = asyncio.run(scenario())
+
+        assert response.status_code == 200
+        assert len(sent) == 2
+
+
 class TestBackoffPolicy:
     """Spec for the retry policy RESTAPIClient wires into its transport."""
 

@@ -274,6 +274,11 @@ class CachedRetryTransport(httpx.AsyncBaseTransport):
             if isinstance(r, httpx.Response):
                 r.request = request
 
+                # THE RETRY POLICY READS A 400's BODY TO TELL A GATEWAY FAILURE FROM A CALLER ERROR, SEE
+                # _retry.is_gateway_failure. ERROR BODIES ARE SMALL, SO READ IT HERE WHILE WE CAN AWAIT.
+                if r.status_code == httpx.codes.BAD_REQUEST:
+                    await r.aread()
+
         return r
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
