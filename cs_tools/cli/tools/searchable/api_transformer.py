@@ -692,9 +692,13 @@ def ts_ai_stats(data: list[_types.APIResult], *, cluster: _types.GUID) -> _types
     reshaped: _types.TableRowsFormat = []
 
     PARTITION_KEY = ft.partial(lambda r: r["TS Query Start Time"].date())
-    CLUSTER_KEY = ("TS Query Start Time", "User ID", "Visualization ID")
+    # THE QUERY ID BREAKS TIES, SO A RE-RUN NUMBERS THE SAME ROWS THE SAME WAY.
+    CLUSTER_KEY = ("TS Query Start Time", "User ID", "Visualization ID", "ThoughtSpot Query ID")
 
     # KEEP TRACK OF DUPLICATE ROWS DUE TO DATA MANAGEMENT ISSUES.
+    # Each row is one query, so dedupe on its ID. One visualization often sends several queries in the same second,
+    # and system queries (eg. ROW_COUNT_STATS) have no visualization, so (start time, user, visualization) repeats
+    # for distinct queries: on one day it dropped 5,293 of 14,960 rows.
     seen: set[str] = set()
 
     # ENSURE ALL DATA IS IN UTC PRIOR TO GENERATING ROW_NUMBERS.
@@ -704,14 +708,15 @@ def ts_ai_stats(data: list[_types.APIResult], *, cluster: _types.GUID) -> _types
     ]
 
     # SORT PRIOR TO GROUP BY SO WE MAINTAIN CLUSTERING KEY SEMANTICS
-    data.sort(key=operator.itemgetter(*CLUSTER_KEY))
+    data.sort(key=lambda r: tuple("" if r[k] is None else r[k] for k in CLUSTER_KEY))
 
     for row_date, rows in it.groupby(data, key=PARTITION_KEY):
         # MANUAL ENUMERATION BECAUSE WE NEED TO ACCOUNT FOR DEDUPLICATION.
         row_number = 0
 
         for row in rows:
-            if (unique := f"{row['TS Query Start Time']}-{row['User ID']}-{row['Visualization ID']}") in seen:
+            # A ROW WITHOUT A QUERY ID CAN'T BE TOLD APART FROM ANOTHER, SO KEEP IT.
+            if (unique := row["ThoughtSpot Query ID"]) is not None and unique in seen:
                 continue
 
             row_number += 1
@@ -762,7 +767,8 @@ def ts_ai_stats(data: list[_types.APIResult], *, cluster: _types.GUID) -> _types
                 ).model_dump()
             )
 
-            seen.add(unique)
+            if unique is not None:
+                seen.add(unique)
 
     return reshaped
 
