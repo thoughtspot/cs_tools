@@ -80,3 +80,49 @@ def test_non_keypair_auth_still_builds(authentication: str) -> None:
 
     assert isinstance(syncer._engine, sa.engine.Engine)
     assert "private_key" not in str(syncer.make_url())
+
+
+class RecordingSession:
+    """Stands in for the syncer's SQLAlchemy session, keeping the SQL it was asked to run."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def execute(self, statement, *_, **__):
+        self.statements.append(str(statement))
+        return self
+
+    def scalar(self) -> None:
+        return None
+
+
+def _table(*columns: sa.Column) -> sa.Table:
+    return sa.Table("t", sa.MetaData(), *columns)
+
+
+@pytest.mark.usefixtures("no_connect")
+def test_merge_into_a_table_whose_columns_are_all_key_only_inserts() -> None:
+    # `WHEN MATCHED THEN UPDATE SET` WITH NOTHING AFTER IT IS A SNOWFLAKE SYNTAX ERROR.
+    syncer = _snowflake()
+    syncer._session = session = RecordingSession()  # type: ignore[assignment]
+    table = _table(sa.Column("a", sa.String, primary_key=True), sa.Column("b", sa.String, primary_key=True))
+
+    syncer.merge_into(into=table, from_="@stage")
+
+    (sql,) = session.statements
+    assert "WHEN     MATCHED" not in sql
+    assert "UPDATE SET" not in sql
+    assert "WHEN NOT MATCHED THEN INSERT (a, b) VALUES (SOURCE.a, SOURCE.b)" in sql
+
+
+@pytest.mark.usefixtures("no_connect")
+def test_merge_into_updates_the_columns_outside_the_key() -> None:
+    syncer = _snowflake()
+    syncer._session = session = RecordingSession()  # type: ignore[assignment]
+    table = _table(sa.Column("a", sa.String, primary_key=True), sa.Column("b", sa.String))
+
+    syncer.merge_into(into=table, from_="@stage")
+
+    (sql,) = session.statements
+    assert "WHEN     MATCHED THEN UPDATE SET TARGET.b = SOURCE.b" in sql
+

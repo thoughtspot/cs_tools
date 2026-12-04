@@ -147,6 +147,8 @@ class Databricks(DatabaseSyncer):
         update = ", ".join(f"TARGET.{c.name} = SOURCE.{c.name}" for c in into.columns if c.name not in into.primary_key)
         insert = ", ".join(c.name for c in into.columns)
         values = ", ".join(f"SOURCE.{c.name}" for c in into.columns)
+        # A TABLE WHOSE COLUMNS ARE ALL PRIMARY KEY HAS NOTHING TO UPDATE, AND `UPDATE SET` WITH NO COLUMNS IS INVALID.
+        when_matched = f"WHEN     MATCHED THEN UPDATE SET {update}" if update else ""
 
         # fmt: off
         SQL_MERGE_INTO = sa.sql.text(
@@ -154,7 +156,7 @@ class Databricks(DatabaseSyncer):
             MERGE INTO {into} AS TARGET
             USING {from_}     AS SOURCE
                ON {joined}
-             WHEN     MATCHED THEN UPDATE SET {update}
+             {when_matched}
              WHEN NOT MATCHED THEN INSERT ({insert}) VALUES ({values})
             """
         )
