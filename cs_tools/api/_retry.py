@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 import functools as ft
 import logging
+import re
 
 import httpx
 import tenacity
@@ -156,6 +157,27 @@ class stop_after_attempts_by_outcome(tenacity.stop.stop_base):
         return retry_state.attempt_number >= MAX_ATTEMPTS
 
 
+# THE V2 REST API IS SERVED BY A FRONT END WHICH FORWARDS TO callosum. WHEN THAT HOP FAILS, IT ANSWERS 400 RATHER
+# THAN 502, WITH A BODY LIKE
+#   {"error":{"message":{"debug":"request to https://localhost/callosum/v1/v2/metadata/search failed, reason: "}}}
+# THE SAME REQUEST SUCCEEDS WHEN SENT AGAIN.
+_GATEWAY_FAILURE = re.compile(r"request to \S+/callosum/\S* failed, reason:")
+
+
+def is_gateway_failure(response: httpx.Response) -> bool:
+    """Whether a 400 is really the REST API front end failing to reach callosum (a 502 in disguise)."""
+    if response.status_code != httpx.codes.BAD_REQUEST:
+        return False
+
+    try:
+        body = response.text
+    # ONLY A BODY READ BEFORE THE RETRY POLICY RAN CAN BE INSPECTED, SEE _transport.
+    except httpx.ResponseNotRead:
+        return False
+
+    return _GATEWAY_FAILURE.search(body) is not None
+
+
 def if_server_is_under_pressure(response: httpx.Response) -> bool:
     """Retry the request if the server signals transient pressure, unless re-sending is unsafe."""
     transient_pressure_statuses = {
@@ -165,7 +187,7 @@ def if_server_is_under_pressure(response: httpx.Response) -> bool:
         httpx.codes.GATEWAY_TIMEOUT,  # 504
     }
 
-    if response.status_code not in transient_pressure_statuses:
+    if response.status_code not in transient_pressure_statuses and not is_gateway_failure(response):
         return False
 
     # A GATEWAY GIVING UP DOES NOT MEAN THE SERVER STOPPED WORKING ON THE REQUEST.
