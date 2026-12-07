@@ -161,7 +161,9 @@ def test_ai_stats_keeps_row_whose_query_never_finished():
     rows = T.ts_ai_stats(
         [
             _ai_stats_row(),
-            _ai_stats_row(**{"Query Status": "ERROR", "DB End Time": None, "User ID": "user-2"}),
+            _ai_stats_row(
+                **{"Query Status": "ERROR", "DB End Time": None, "User ID": "user-2", "ThoughtSpot Query ID": "ts-2"}
+            ),
         ],
         cluster="cluster-1",
     )
@@ -170,6 +172,40 @@ def test_ai_stats_keeps_row_whose_query_never_finished():
     failed = next(r for r in rows if r["query_status"] == "ERROR")
     assert failed["query_end_time"] is None
     assert failed["query_start_time"] is not None
+
+
+def test_ai_stats_keeps_distinct_queries_from_the_same_visualization_and_second():
+    # A visualization often sends several queries in the same second, and system queries have no visualization.
+    # Each is its own row, with its own query ID.
+    rows = T.ts_ai_stats(
+        [
+            _ai_stats_row(**{"ThoughtSpot Query ID": "ts-1"}),
+            _ai_stats_row(**{"ThoughtSpot Query ID": "ts-2"}),
+            _ai_stats_row(**{"ThoughtSpot Query ID": "ts-3", "Visualization ID": None, "User ID": None}),
+            _ai_stats_row(**{"ThoughtSpot Query ID": "ts-4", "Visualization ID": None, "User ID": None}),
+        ],
+        cluster="cluster-1",
+    )
+
+    assert sorted(r["thoughtspot_query_id"] for r in rows) == ["ts-1", "ts-2", "ts-3", "ts-4"]
+    assert len({r["sk_dummy"] for r in rows}) == 4
+
+
+def test_ai_stats_drops_a_repeated_query():
+    rows = T.ts_ai_stats([_ai_stats_row(), _ai_stats_row()], cluster="cluster-1")
+
+    assert len(rows) == 1
+
+
+def test_ai_stats_numbers_rows_the_same_whatever_order_they_arrive_in():
+    data = [_ai_stats_row(**{"ThoughtSpot Query ID": f"ts-{i}"}) for i in range(5)]
+
+    forward = T.ts_ai_stats(list(data), cluster="cluster-1")
+    backward = T.ts_ai_stats(list(reversed(data)), cluster="cluster-1")
+
+    assert {r["sk_dummy"]: r["thoughtspot_query_id"] for r in forward} == {
+        r["sk_dummy"]: r["thoughtspot_query_id"] for r in backward
+    }
 
 
 # --- column synonyms: duplicate warnings name the parent table ---------------
