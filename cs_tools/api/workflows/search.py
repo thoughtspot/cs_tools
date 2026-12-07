@@ -4,6 +4,7 @@ from typing import Any
 import datetime as dt
 import functools as ft
 import logging
+import re
 import zoneinfo
 
 from cs_tools import _types
@@ -81,6 +82,11 @@ def _cast(
     return data_rows
 
 
+def _has_sort(query: str) -> bool:
+    """Whether a search query string orders its rows."""
+    return re.search(r"\bsort\s+by\b", query, flags=re.IGNORECASE) is not None
+
+
 async def search(
     worksheet: _types.ObjectIdentifier,
     *,
@@ -101,6 +107,7 @@ async def search(
     worksheet_column_info = {column["header"]["name"]: column["dataType"] for column in d["metadata_detail"]["columns"]}
 
     data: _types.TableRowsFormat = []
+    pages = 0
 
     log.debug(f"Executing Search on '{worksheet}'\n\n{query}\n")
 
@@ -120,6 +127,7 @@ async def search(
         r.raise_for_status()
 
         d = r.json()
+        pages += 1
 
         for data_row in d["contents"][0]["data_rows"]:
             data.append(_convert_compact_to_full(data_row, column_names=d["contents"][0]["column_names"]))
@@ -134,6 +142,16 @@ async def search(
                 f"Using the Search Data API to extract {len(data) / 1_000_000: >4,.1f}M+ rows is not scalable, "
                 f"consider adding a filter or extracting directly from the underlying data source instead!"
             )
+
+    # DEV NOTE: 2026/12/04
+    # Search Data does not return rows in a stable order between requests. Without a `sort by` on a column that is
+    # unique per row, later pages repeat rows from earlier pages and skip others, while the row count still adds up.
+    # (TS: BI Server, 90 days, 129,535 rows in 100k pages: page 2 repeated 22,100 rows of page 1.)
+    if pages > 1 and not _has_sort(query):
+        log.warning(
+            f"Search on '{worksheet}' returned {len(data):,} rows over {pages} pages without a `sort by` token, so "
+            f"rows may be repeated or missing. Add `sort by [column]` on a column that is unique per row."
+        )
 
     data = _cast(data, column_info=worksheet_column_info, timezone=timezone)
 

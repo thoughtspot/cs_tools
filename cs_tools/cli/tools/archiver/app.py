@@ -187,7 +187,8 @@ def identify(
                 coros.append(
                     workflows.search(
                         worksheet="TS: BI Server",
-                        query=SEARCH_TOKENS + ORG_CONTEXT + when,
+                        # PAGES ONLY LINE UP WHEN THE ROWS ARE IN A STABLE ORDER, SEE workflows.search
+                        query=SEARCH_TOKENS + ORG_CONTEXT + when + " sort by [answer book guid]",
                         timezone=TS_BI_TIMEZONE,
                         http=ts.api,
                     )
