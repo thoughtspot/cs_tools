@@ -148,6 +148,7 @@ class Snowflake(DatabaseSyncer):
                 FIELD_DELIMITER = '|'
                 FIELD_OPTIONALLY_ENCLOSED_BY = '"'
                 EMPTY_FIELD_AS_NULL = TRUE
+                NULL_IF = ()
             )
         """
         )
@@ -158,7 +159,11 @@ class Snowflake(DatabaseSyncer):
         # ==============================================================================================================
         # SAVE & UPLOAD CSV
         # ==============================================================================================================
-        with sync_utils.temp_csv_for_upload(tmp=self.temp_dir, filename=tablename, data=data) as fd:
+        # ONLY A NULL IS WRITTEN AS AN UNQUOTED EMPTY FIELD, WHICH THE STAGE READS AS NULL. AN EMPTY STRING IS
+        # WRITTEN AS "" AND STAYS AN EMPTY STRING (IT USED TO LOAD AS NULL, WHICH FAILS A NOT NULL KEY COLUMN).
+        with sync_utils.temp_csv_for_upload(
+            tmp=self.temp_dir, filename=tablename, data=data, quote_all_but_null=True
+        ) as fd:
             fp = pathlib.Path(fd.name)
 
             # fmt: off
@@ -199,6 +204,8 @@ class Snowflake(DatabaseSyncer):
         update = ", ".join(f"TARGET.{c.name} = SOURCE.{c.name}" for c in into.columns if c.name not in into.primary_key)
         insert = ", ".join(c.name for c in into.columns)
         values = ", ".join(f"SOURCE.{c.name}" for c in into.columns)
+        # A TABLE WHOSE COLUMNS ARE ALL PRIMARY KEY HAS NOTHING TO UPDATE, AND `UPDATE SET` WITH NO COLUMNS IS INVALID.
+        when_matched = f"WHEN     MATCHED THEN UPDATE SET {update}" if update else ""
 
         # fmt: off
         SQL_MERGE_INTO = sa.sql.text(
@@ -206,7 +213,7 @@ class Snowflake(DatabaseSyncer):
             MERGE INTO {into} AS TARGET
             USING {from_}     AS SOURCE
                ON {joined}
-             WHEN     MATCHED THEN UPDATE SET {update}
+             {when_matched}
              WHEN NOT MATCHED THEN INSERT ({insert}) VALUES ({values})
             """
         )

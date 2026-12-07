@@ -20,9 +20,20 @@ DATETIME_FORMAT_TSLOAD = "%Y-%m-%d %H:%M:%S"
 
 @contextlib.contextmanager
 def temp_csv_for_upload(
-    tmp: pathlib.Path, *, filename: str, data: _types.TableRowsFormat, include_header: bool = False
+    tmp: pathlib.Path,
+    *,
+    filename: str,
+    data: _types.TableRowsFormat,
+    include_header: bool = False,
+    quote_all_but_null: bool = False,
 ):
-    """Temporarily create a file for HTTP multipart file uploads."""
+    """
+    Temporarily create a file for HTTP multipart file uploads.
+
+    By default, an empty string and a None are both written as an empty field. With quote_all_but_null, every value
+    except None is quoted (so an empty string is written as ""), and None stays an empty field. A loader which reads
+    an unquoted empty field as NULL then keeps the two apart.
+    """
     file_opts = {"newline": "", "encoding": "utf-8"}
 
     with tempfile.NamedTemporaryFile(**file_opts, mode="w+", dir=tmp, suffix=f"_{filename}.csv", delete=False) as fd:
@@ -31,7 +42,14 @@ def temp_csv_for_upload(
         if include_header:
             writer.writeheader()
 
-        writer.writerows(data)
+        if quote_all_but_null:
+            # csv.QUOTE_NOTNULL DOES THIS, BUT ONLY FROM PYTHON 3.12.
+            for row in data:
+                values = (row[column] for column in writer.fieldnames)
+                fd.write("|".join("" if v is None else '"' + str(v).replace('"', '""') + '"' for v in values))
+                fd.write(writer.writer.dialect.lineterminator)
+        else:
+            writer.writerows(data)
         fd.seek(0)
         yield fd
 
